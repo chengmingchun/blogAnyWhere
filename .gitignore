@@ -1,0 +1,5 @@
+/target/
+/dist/
+/testgit/
+.env
+.DS_Store

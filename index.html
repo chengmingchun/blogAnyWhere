@@ -1,0 +1,75 @@
+import os
+from pathlib import Path
+from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
+from bs4 import BeautifulSoup # 需要安装: pip install beautifulsoup4
+from typing import List, Optional
+import datetime
+
+app = FastAPI(title="笔记导航API", description="动态扫描 notes 文件夹并提供元数据")
+
+# 挂载静态文件目录，让前端可以通过 /notes/xxx.html 访问笔记
+app.mount("/notes", StaticFiles(directory="notes"), name="notes")
+
+NOTES_DIR = Path("notes")
+
+def extract_metadata_from_html(file_path: Path) -> dict:
+"""
+从 HTML 文件中提取标题、描述和标签（标签可从自定义 meta 或文件名推断）
+这里示例：从 <title> 提取标题，从 meta[name="description"] 提取描述，
+    标签可以从 meta[name="keywords"] 或自定义属性提取。
+    """
+    try:
+    with open(file_path, "r", encoding="utf-8") as f:
+    content = f.read()
+    soup = BeautifulSoup(content, "html.parser")
+    title = soup.title.string.strip() if soup.title else file_path.stem
+    desc_meta = soup.find("meta", attrs={"name": "description"})
+    description = desc_meta.get("content", "") if desc_meta else ""
+    # 标签示例：从 meta[name="keywords"] 获取，或以逗号分隔
+    keywords_meta = soup.find("meta", attrs={"name": "keywords"})
+    tags = []
+    if keywords_meta and keywords_meta.get("content"):
+    tags = [t.strip() for t in keywords_meta["content"].split(",") if t.strip()]
+    # 也可以从文件名生成默认标签
+    if not tags:
+    # 根据文件名前缀或目录简单推断，此处可自定义
+    tags = ["笔记"]
+    return {
+    "filename": file_path.name,
+    "title": title,
+    "description": description,
+    "tags": tags,
+    "date": datetime.datetime.fromtimestamp(file_path.stat().st_mtime).strftime("%Y-%m-%d")
+    }
+    except Exception as e:
+    print(f"解析 {file_path} 失败: {e}")
+    return {
+    "filename": file_path.name,
+    "title": file_path.stem,
+    "description": "",
+    "tags": ["笔记"],
+    "date": datetime.datetime.fromtimestamp(file_path.stat().st_mtime).strftime("%Y-%m-%d")
+    }
+
+    @app.get("/api/notes", response_model=dict)
+    async def list_notes():
+    """
+    扫描 notes 文件夹，返回所有 .html 文件的元数据列表
+    """
+    if not NOTES_DIR.exists():
+    return JSONResponse(status_code=404, content={"detail": "notes 文件夹不存在"})
+    html_files = list(NOTES_DIR.glob("*.html"))
+    notes_metadata = []
+    for html_file in html_files:
+    metadata = extract_metadata_from_html(html_file)
+    notes_metadata.append(metadata)
+    # 按日期降序排序
+    notes_metadata.sort(key=lambda x: x["date"], reverse=True)
+    return {"notes": notes_metadata}
+
+    # 可选：提供一个健康检查接口
+    @app.get("/")
+    def root():
+    return {"message": "笔记导航后端运行中", "docs": "/docs"}
